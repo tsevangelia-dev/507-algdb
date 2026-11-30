@@ -215,6 +215,7 @@
         <div class="coffee-actions">
           <button id="all-orders" type="button">Όλες οι σειρές</button>
           <button id="nearest-neighbor" type="button">Πλησιέστερος γείτονας</button>
+          <button id="two-opt" type="button">Διόρθωση (2-opt)</button>
         </div>
       </div>
       <div class="coffee-info">
@@ -224,7 +225,7 @@
     </section>
 
     <div id="map" role="region" aria-label="Χάρτης δρόμων, κτηρίων και επιλεγμένης διαδρομής"></div>
-    <p class="map-note">Οι δρόμοι ενώνονται μόνο στα άκρα τους. Τα ενδιάμεσα σημεία καθορίζουν τη γεωμετρία και το μήκος τους. Αφετηρία: κοραλλί · στάσεις: κίτρινες · όλες οι σειρές: πράσινη γραμμή · πλησιέστερος γείτονας: πορτοκαλί διακεκομμένη.</p>
+    <p class="map-note">Οι δρόμοι ενώνονται μόνο στα άκρα τους. Τα ενδιάμεσα σημεία καθορίζουν τη γεωμετρία και το μήκος τους. Αφετηρία: κοραλλί · στάσεις: κίτρινες · όλες οι σειρές: πράσινη γραμμή · πλησιέστερος γείτονας: πορτοκαλί διακεκομμένη · διόρθωση (2-opt): μοβ γραμμή.</p>
 
     <div class="coffee-tables">
       <section class="table-section" aria-labelledby="tours-title">
@@ -238,6 +239,15 @@
           </table>
         </div>
         <p id="tour-comparison" class="map-note"></p>
+      </section>
+      <section class="table-section" aria-labelledby="two-opt-title">
+        <h2 id="two-opt-title">Βήματα της διόρθωσης</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Βήμα</th><th>Δοκιμές</th><th>Κομμάτια που βγήκαν</th><th>Κέρδος (μ.)</th><th>Νέος γύρος</th><th>Μήκος (μ.)</th></tr></thead>
+            <tbody id="two-opt-steps"></tbody>
+          </table>
+        </div>
       </section>
       <section class="table-section" aria-labelledby="distances-title">
         <h2 id="distances-title">Αποστάσεις μεταξύ αφετηρίας και στάσεων</h2>
@@ -514,10 +524,18 @@
       })
     });
 
+    const twoOptSource = new ol.source.Vector();
+    const twoOptLayer = new ol.layer.Vector({
+      source: twoOptSource,
+      style: new ol.style.Style({
+        stroke: new ol.style.Stroke({ color: "#7e22ce", width: 3, lineCap: "round", lineJoin: "round" })
+      })
+    });
+
     const view = new ol.View({ projection, center: ol.extent.getCenter(dataExtent) });
     const map = new ol.Map({
       target: "map",
-      layers: [buildingLayer, roadLayer, optimalTourLayer, nearestTourLayer, nodeLayer, routeLayer],
+      layers: [buildingLayer, roadLayer, optimalTourLayer, nearestTourLayer, twoOptLayer, nodeLayer, routeLayer],
       view
     });
     map.updateSize();
@@ -658,7 +676,7 @@
 
     function renderTourResults() {
       toursTable.replaceChildren();
-      for (const [key, label] of [["optimal", "Όλες οι σειρές"], ["nearest", "Πλησιέστερος γείτονας"]]) {
+      for (const [key, label] of [["optimal", "Όλες οι σειρές"], ["nearest", "Πλησιέστερος γείτονας"], ["two-opt", "Διόρθωση (2-opt)"]]) {
         const row = document.createElement("tr");
         const result = coffeeTourResults.get(key);
         addTableCell(row, label);
@@ -731,6 +749,8 @@
       coffeeTourResults.clear();
       optimalTourSource.clear();
       nearestTourSource.clear();
+      twoOptSource.clear();
+      document.getElementById("two-opt-steps").replaceChildren();
       tourComparison.textContent = "";
       renderTourResults();
       renderDistanceTable([startNode, ...stops]);
@@ -893,6 +913,85 @@
       renderTourResults();
     }
 
+    function twoOptLength(order) {
+      let length = 0;
+      for (let i = 0; i < order.length - 1; i++) {
+        length += coffeeDijkstra.get(order[i]).distances.get(order[i + 1]);
+      }
+      return length;
+    }
+
+    function improveTwoOpt(initialOrder, lengthOf) {
+      let order = initialOrder.slice();
+      let length = lengthOf(order);
+      const initialLength = length;
+      let ordersTried = 0;
+      const steps = [];
+      while (true) {
+        let bestOrder = null;
+        let bestLength = length;
+        let removed = null;
+        let tried = 0;
+        const edgeCount = order.length - 1;
+        for (let i = 0; i < edgeCount; i++) {
+          for (let j = i + 2; j < edgeCount; j++) {
+            if (i === 0 && j === edgeCount - 1) continue;
+            const candidate = [
+              ...order.slice(0, i + 1),
+              ...order.slice(i + 1, j + 1).reverse(),
+              ...order.slice(j + 1)
+            ];
+            tried++;
+            const candidateLength = lengthOf(candidate);
+            if (candidateLength < bestLength - 1e-9) {
+              bestLength = candidateLength;
+              bestOrder = candidate;
+              removed = [[order[i], order[i + 1]], [order[j], order[j + 1]]];
+            }
+          }
+        }
+        ordersTried += tried;
+        steps.push({ tried, removed, gain: length - bestLength, order: bestOrder || order, length: bestLength });
+        if (!bestOrder) break;
+        order = bestOrder;
+        length = bestLength;
+      }
+      return { order, length, initialLength, ordersTried, steps };
+    }
+
+    function runTwoOpt() {
+      if (!coffeeTourResults.has("nearest")) runNearestNeighbor();
+      const nearest = coffeeTourResults.get("nearest");
+      const stepsTable = document.getElementById("two-opt-steps");
+      stepsTable.replaceChildren();
+      twoOptSource.clear();
+      if (!nearest?.order) {
+        coffeeTourResults.set("two-opt", { message: "Δεν υπάρχει εφικτός αρχικός γύρος", ordersTried: 0, duration: 0 });
+        renderTourResults();
+        setCoffeeStatus("Η διόρθωση χρειάζεται εφικτό γύρο πλησιέστερου γείτονα.", true);
+        return;
+      }
+      const startedAt = performance.now();
+      const result = improveTwoOpt(nearest.order, twoOptLength);
+      result.duration = performance.now() - startedAt;
+      const orderText = (order) => order.map((id) => nodes[id].letter).join(" → ");
+      result.steps.forEach((step, index) => {
+        const row = document.createElement("tr");
+        addTableCell(row, String(index + 1), "numeric");
+        addTableCell(row, String(step.tried), "numeric");
+        addTableCell(row, step.removed ? step.removed.map(orderText).join(" και ") : "καμία αλλαγή δεν κερδίζει, τέλος");
+        addTableCell(row, numberFormat.format(step.gain), "numeric");
+        addTableCell(row, orderText(step.order));
+        addTableCell(row, numberFormat.format(step.length), "numeric");
+        stepsTable.append(row);
+      });
+      coffeeTourResults.set("two-opt", result);
+      drawCoffeeTour(twoOptSource, coffeeTourCoordinates(result.order));
+      renderTourResults();
+      setCoffeeStatus(`Διόρθωση (2-opt): από ${numberFormat.format(result.initialLength)} μ. σε ${numberFormat.format(result.length)} μ. · Κέρδος: ${numberFormat.format(result.initialLength - result.length)} μ. · Δοκιμές: ${result.ordersTried.toLocaleString("el-GR")}.`);
+    }
+
+    document.getElementById("two-opt").addEventListener("click", runTwoOpt);
     coffeeStartSelect.addEventListener("change", updateCoffeeSelection);
     document.getElementById("select-all-stops").addEventListener("click", () => {
       for (const checkbox of stopCheckboxes.values()) {
