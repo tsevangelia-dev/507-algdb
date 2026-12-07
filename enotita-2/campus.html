@@ -84,6 +84,27 @@
       font-weight: 700;
     }
     .result[data-unreachable="true"] { color: #a53d2b; }
+    .cafeteria-section {
+      margin: 28px 0 16px;
+      padding: 20px;
+      border: 1px solid var(--line);
+      background: var(--white);
+    }
+    .cafeteria-section h2 { margin-bottom: 14px; }
+    .cafeteria-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .cafeteria-actions button {
+      padding: 9px 13px;
+      border: 0;
+      color: var(--white);
+      background: var(--green);
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .cafeteria-actions button:hover { background: var(--green-dark); }
+    .cafeteria-tables { display: grid; gap: 24px; margin-top: 24px; }
+    .cafeteria-tables .table-section h3 { margin: 0 0 12px; font-size: 1.15rem; }
+    .cafeteria-note { margin: 10px 0 0; color: var(--muted); font-size: .85rem; }
     .coffee-section {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(220px, .7fr);
@@ -170,6 +191,7 @@
       .controls { align-items: stretch; }
       .field { flex: 1; }
       select { width: 100%; }
+      .cafeteria-section { padding: 16px; }
       .coffee-section { grid-template-columns: 1fr; padding: 16px; }
       .coffee-section h2 { grid-column: auto; }
       #map { height: 58vh; min-height: 340px; }
@@ -200,6 +222,39 @@
       <output id="route-result" class="result" aria-live="polite"></output>
     </div>
 
+    <section class="cafeteria-section" aria-labelledby="cafeteria-title">
+      <h2 id="cafeteria-title">Πού ανοίγω κυλικείο;</h2>
+      <div class="cafeteria-actions">
+        <button id="analyze-cafeteria" type="button">Πού ανοίγω κυλικείο;</button>
+        <button id="analyze-second-cafeteria" type="button">Κράτα το Μ, βρες δεύτερο</button>
+      </div>
+      <div class="cafeteria-tables">
+        <section class="table-section" aria-labelledby="cafeteria-results-title">
+          <h3 id="cafeteria-results-title">Θέσεις για το κυλικείο</h3>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>Θέση</th><th>Μέσος όρος (μ.)</th><th>Χειρότερη απόσταση (μ.)</th><th>Από κόμβο</th></tr>
+              </thead>
+              <tbody id="cafeteria-results"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="table-section" aria-labelledby="second-cafeteria-results-title">
+          <h3 id="second-cafeteria-results-title">Δεύτερο κυλικείο με το Μ</h3>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>Δεύτερη θέση</th><th>Μέσος όρος (μ.)</th><th>Χειρότερη απόσταση (μ.)</th><th>Από κόμβο</th></tr>
+              </thead>
+              <tbody id="second-cafeteria-results"></tbody>
+            </table>
+          </div>
+          <p class="cafeteria-note">Για δύο κυλικεία, ο μέσος όρος υπολογίζεται ως το άθροισμα των 12 αποστάσεων διά 11.</p>
+        </section>
+      </div>
+    </section>
+
     <section class="coffee-section" aria-labelledby="coffee-title">
       <h2 id="coffee-title">Μοίρασε καφέδες</h2>
       <div class="coffee-controls">
@@ -226,6 +281,7 @@
 
     <div id="map" role="region" aria-label="Χάρτης δρόμων, κτηρίων και επιλεγμένης διαδρομής"></div>
     <p class="map-note">Οι δρόμοι ενώνονται μόνο στα άκρα τους. Τα ενδιάμεσα σημεία καθορίζουν τη γεωμετρία και το μήκος τους. Αφετηρία: κοραλλί · στάσεις: κίτρινες · όλες οι σειρές: πράσινη γραμμή · πλησιέστερος γείτονας: πορτοκαλί διακεκομμένη · διόρθωση (2-opt): μοβ γραμμή.</p>
+    <p id="cafeteria-map-note" class="map-note" aria-live="polite"></p>
 
     <div class="coffee-tables">
       <section class="table-section" aria-labelledby="tours-title">
@@ -572,6 +628,17 @@
       return { distances, predecessors };
     }
 
+    const cafeteriaDijkstra = new Map(sortedNodes.map((node) => [node.id, runDijkstra(node.id)]));
+    const cafeteriaDistanceMatrix = new Map(sortedNodes.map((fromNode) => [
+      fromNode.id,
+      new Map(sortedNodes.map((toNode) => [
+        toNode.id,
+        cafeteriaDijkstra.get(fromNode.id).distances.get(toNode.id)
+      ]))
+    ]));
+    const cafeteriaBaseNode = sortedNodes.find((node) => node.letter === "Μ");
+    if (!cafeteriaBaseNode) throw new Error("Δεν βρέθηκε ο κόμβος Μ για το σημερινό κυλικείο.");
+
     const resultElement = document.getElementById("route-result");
     function updateRoute() {
       const startId = Number(fromSelect.value);
@@ -674,6 +741,116 @@
       row.append(cell);
     }
 
+    let cafeteriaMapMode = null;
+    let bestSingleAverageId = null;
+    let bestSingleWorstId = null;
+    let bestSecondCafeId = null;
+    let secondCafeAssignments = new Map();
+    let selectedCoffeeNodeIds = new Set();
+    let selectedCoffeeStartId = null;
+
+    function analyzeSingleCafePositions() {
+      return sortedNodes.map((candidate) => {
+        let totalDistance = 0;
+        let worstDistance = -Infinity;
+        let worstNode = null;
+        for (const studentNode of sortedNodes) {
+          if (studentNode.id === candidate.id) continue;
+          const distance = cafeteriaDistanceMatrix.get(studentNode.id).get(candidate.id);
+          totalDistance += distance;
+          if (distance > worstDistance) {
+            worstDistance = distance;
+            worstNode = studentNode;
+          }
+        }
+        return {
+          node: candidate,
+          averageDistance: totalDistance / (sortedNodes.length - 1),
+          worstDistance,
+          worstNode
+        };
+      }).sort((a, b) => a.averageDistance - b.averageDistance || a.node.id - b.node.id);
+    }
+
+    function analyzeSecondCafePositions() {
+      return sortedNodes
+        .filter((candidate) => candidate.id !== cafeteriaBaseNode.id)
+        .map((candidate) => {
+          let totalDistance = 0;
+          let worstDistance = -Infinity;
+          let worstNode = null;
+          const assignments = new Map();
+          for (const studentNode of sortedNodes) {
+            const distanceToBase = cafeteriaDistanceMatrix.get(studentNode.id).get(cafeteriaBaseNode.id);
+            const distanceToCandidate = cafeteriaDistanceMatrix.get(studentNode.id).get(candidate.id);
+            const distance = Math.min(distanceToBase, distanceToCandidate);
+            totalDistance += distance;
+            if (distance > worstDistance) {
+              worstDistance = distance;
+              worstNode = studentNode;
+            }
+            assignments.set(studentNode.id, distanceToBase <= distanceToCandidate ? cafeteriaBaseNode.id : candidate.id);
+          }
+          return {
+            node: candidate,
+            averageDistance: totalDistance / (sortedNodes.length - 1),
+            worstDistance,
+            worstNode,
+            assignments
+          };
+        })
+        .sort((a, b) => a.averageDistance - b.averageDistance || a.node.id - b.node.id);
+    }
+
+    function formatCafeteriaDistance(distance) {
+      return Number.isFinite(distance) ? numberFormat.format(distance) : "∞";
+    }
+
+    function renderCafeteriaResults(results, tableBody) {
+      tableBody.replaceChildren();
+      for (const result of results) {
+        const row = document.createElement("tr");
+        addTableCell(row, result.node.letter);
+        addTableCell(row, formatCafeteriaDistance(result.averageDistance), "numeric");
+        addTableCell(row, formatCafeteriaDistance(result.worstDistance), "numeric");
+        addTableCell(row, result.worstNode?.letter ?? "—");
+        tableBody.append(row);
+      }
+    }
+
+    function updateNodeStyles() {
+      const cafeteriaMapNote = document.getElementById("cafeteria-map-note");
+      for (const feature of nodeFeatures) {
+        const node = feature.get("node");
+        let color;
+        if (cafeteriaMapMode === "single") {
+          color = node.id === cafeteriaBaseNode.id
+            ? "#f28c28"
+            : node.id === bestSingleAverageId
+              ? "#15803d"
+              : node.id === bestSingleWorstId
+                ? "#7e22ce"
+                : "#176248";
+        } else if (cafeteriaMapMode === "second") {
+          color = secondCafeAssignments.get(node.id) === cafeteriaBaseNode.id ? "#f28c28" : "#7e22ce";
+        } else {
+          color = node.id === selectedCoffeeStartId
+            ? "#e76f51"
+            : selectedCoffeeNodeIds.has(node.id) ? "#e5b93f" : "#176248";
+        }
+        feature.setStyle(createNodeStyle(node, color));
+      }
+
+      if (cafeteriaMapMode === "single") {
+        cafeteriaMapNote.textContent = "Πράσινο: μικρότερος μέσος όρος · μοβ: μικρότερη χειρότερη απόσταση · πορτοκαλί: το σημερινό κυλικείο στο Μ.";
+      } else if (cafeteriaMapMode === "second") {
+        const secondCafe = nodes[bestSecondCafeId];
+        cafeteriaMapNote.textContent = `Πορτοκαλί: εξυπηρετείται από το Μ · μοβ: εξυπηρετείται από το δεύτερο κυλικείο στο ${secondCafe.letter}.`;
+      } else {
+        cafeteriaMapNote.textContent = "";
+      }
+    }
+
     function renderTourResults() {
       toursTable.replaceChildren();
       for (const [key, label] of [["optimal", "Όλες οι σειρές"], ["nearest", "Πλησιέστερος γείτονας"], ["two-opt", "Διόρθωση (2-opt)"]]) {
@@ -756,12 +933,9 @@
       renderDistanceTable([startNode, ...stops]);
       setCoffeeStatus("");
 
-      const selectedIds = new Set([startId, ...stops.map((node) => node.id)]);
-      for (const feature of nodeFeatures) {
-        const node = feature.get("node");
-        const color = node.id === startId ? "#e76f51" : selectedIds.has(node.id) ? "#e5b93f" : "#176248";
-        feature.setStyle(createNodeStyle(node, color));
-      }
+      selectedCoffeeStartId = startId;
+      selectedCoffeeNodeIds = new Set(stops.map((node) => node.id));
+      updateNodeStyles();
     }
 
     function coffeeLegCoordinates(fromId, toId) {
@@ -1001,6 +1175,24 @@
     });
     document.getElementById("all-orders").addEventListener("click", runAllOrders);
     document.getElementById("nearest-neighbor").addEventListener("click", runNearestNeighbor);
+    document.getElementById("analyze-cafeteria").addEventListener("click", () => {
+      const results = analyzeSingleCafePositions();
+      renderCafeteriaResults(results, document.getElementById("cafeteria-results"));
+      bestSingleAverageId = results[0].node.id;
+      bestSingleWorstId = results.reduce((best, result) =>
+        result.worstDistance < best.worstDistance ? result : best
+      ).node.id;
+      cafeteriaMapMode = "single";
+      updateNodeStyles();
+    });
+    document.getElementById("analyze-second-cafeteria").addEventListener("click", () => {
+      const results = analyzeSecondCafePositions();
+      renderCafeteriaResults(results, document.getElementById("second-cafeteria-results"));
+      bestSecondCafeId = results[0].node.id;
+      secondCafeAssignments = results[0].assignments;
+      cafeteriaMapMode = "second";
+      updateNodeStyles();
+    });
     updateCoffeeSelection();
   </script>
 </body>
