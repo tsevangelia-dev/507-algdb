@@ -105,6 +105,7 @@
     .cafeteria-tables { display: grid; gap: 24px; margin-top: 24px; }
     .cafeteria-tables .table-section h3 { margin: 0 0 12px; font-size: 1.15rem; }
     .cafeteria-note { margin: 10px 0 0; color: var(--muted); font-size: .85rem; }
+    .cafeteria-best { margin: 10px 0 0; color: var(--green-dark); font-weight: 700; }
     .coffee-section {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(220px, .7fr);
@@ -239,6 +240,7 @@
               <tbody id="cafeteria-results"></tbody>
             </table>
           </div>
+          <p id="cafeteria-best" class="cafeteria-best" aria-live="polite"></p>
         </section>
         <section class="table-section" aria-labelledby="second-cafeteria-results-title">
           <h3 id="second-cafeteria-results-title">Δεύτερο κυλικείο με το Μ</h3>
@@ -250,6 +252,7 @@
               <tbody id="second-cafeteria-results"></tbody>
             </table>
           </div>
+          <p id="second-cafeteria-best" class="cafeteria-best" aria-live="polite"></p>
           <p class="cafeteria-note">Για δύο κυλικεία, ο μέσος όρος υπολογίζεται ως το άθροισμα των 12 αποστάσεων διά 11.</p>
         </section>
       </div>
@@ -845,7 +848,13 @@
         cafeteriaMapNote.textContent = "Πράσινο: μικρότερος μέσος όρος · μοβ: μικρότερη χειρότερη απόσταση · πορτοκαλί: το σημερινό κυλικείο στο Μ.";
       } else if (cafeteriaMapMode === "second") {
         const secondCafe = nodes[bestSecondCafeId];
-        cafeteriaMapNote.textContent = `Πορτοκαλί: εξυπηρετείται από το Μ · μοβ: εξυπηρετείται από το δεύτερο κυλικείο στο ${secondCafe.letter}.`;
+        const lambdaNode = sortedNodes.find((node) => node.letter === "Λ");
+        if (!lambdaNode) throw new Error("Δεν βρέθηκε ο κόμβος Λ για την επεξήγηση του χάρτη.");
+        const lambdaToBase = cafeteriaDistanceMatrix.get(lambdaNode.id).get(cafeteriaBaseNode.id);
+        const lambdaToSecond = cafeteriaDistanceMatrix.get(lambdaNode.id).get(secondCafe.id);
+        const lambdaCafe = lambdaToBase <= lambdaToSecond ? "Μ" : secondCafe.letter;
+        const lambdaColor = lambdaCafe === "Μ" ? "πορτοκαλί" : "μοβ";
+        cafeteriaMapNote.textContent = `Πορτοκαλί: εξυπηρετείται από το Μ · μοβ: εξυπηρετείται από το δεύτερο κυλικείο στο ${secondCafe.letter}. Το Λ είναι ${lambdaColor} επειδή απέχει ${formatCafeteriaDistance(lambdaToBase)} μ. από το Μ και ${formatCafeteriaDistance(lambdaToSecond)} μ. από το ${secondCafe.letter}, άρα πηγαίνει στο ${lambdaCafe}.`;
       } else {
         cafeteriaMapNote.textContent = "";
       }
@@ -1178,6 +1187,9 @@
     document.getElementById("analyze-cafeteria").addEventListener("click", () => {
       const results = analyzeSingleCafePositions();
       renderCafeteriaResults(results, document.getElementById("cafeteria-results"));
+      const best = results[0];
+      document.getElementById("cafeteria-best").textContent =
+        `Καλύτερη θέση για ένα κυλικείο: ${best.node.letter} · μέσος όρος ${formatCafeteriaDistance(best.averageDistance)} μ. · χειρότερη απόσταση ${formatCafeteriaDistance(best.worstDistance)} μ.`;
       bestSingleAverageId = results[0].node.id;
       bestSingleWorstId = results.reduce((best, result) =>
         result.worstDistance < best.worstDistance ? result : best
@@ -1188,6 +1200,9 @@
     document.getElementById("analyze-second-cafeteria").addEventListener("click", () => {
       const results = analyzeSecondCafePositions();
       renderCafeteriaResults(results, document.getElementById("second-cafeteria-results"));
+      const best = results[0];
+      document.getElementById("second-cafeteria-best").textContent =
+        `Καλύτερη δεύτερη θέση μαζί με το Μ: ${best.node.letter} · μέσος όρος ${formatCafeteriaDistance(best.averageDistance)} μ. · χειρότερη απόσταση ${formatCafeteriaDistance(best.worstDistance)} μ.`;
       bestSecondCafeId = results[0].node.id;
       secondCafeAssignments = results[0].assignments;
       cafeteriaMapMode = "second";
