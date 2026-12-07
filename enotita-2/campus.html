@@ -102,7 +102,7 @@
       cursor: pointer;
     }
     .cafeteria-actions button:hover { background: var(--green-dark); }
-    .cafeteria-tables { display: grid; gap: 24px; margin-top: 24px; }
+    .cafeteria-tables { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 24px; }
     .cafeteria-tables .table-section h3 { margin: 0 0 12px; font-size: 1.15rem; }
     .cafeteria-note { margin: 10px 0 0; color: var(--muted); font-size: .85rem; }
     .cafeteria-best { margin: 10px 0 0; color: var(--green-dark); font-weight: 700; }
@@ -193,6 +193,7 @@
       .field { flex: 1; }
       select { width: 100%; }
       .cafeteria-section { padding: 16px; }
+      .cafeteria-tables { grid-template-columns: 1fr; }
       .coffee-section { grid-template-columns: 1fr; padding: 16px; }
       .coffee-section h2 { grid-column: auto; }
       #map { height: 58vh; min-height: 340px; }
@@ -529,19 +530,20 @@
       return feature;
     });
 
-    function createNodeStyle(node, color) {
+    function createNodeStyle(node, color, isCafeteriaLocation = false) {
       return new ol.style.Style({
         image: new ol.style.Circle({
-          radius: 6,
+          radius: isCafeteriaLocation ? 11 : 8,
           fill: new ol.style.Fill({ color }),
-          stroke: new ol.style.Stroke({ color: "#ffffff", width: 2 })
+          stroke: new ol.style.Stroke({ color: isCafeteriaLocation ? "#104a38" : "#ffffff", width: isCafeteriaLocation ? 3 : 2 })
         }),
         text: new ol.style.Text({
           text: node.letter,
-          offsetY: -15,
-          font: "700 13px sans-serif",
-          fill: new ol.style.Fill({ color: "#104a38" }),
-          stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+          textAlign: "center",
+          textBaseline: "middle",
+          font: "700 12px sans-serif",
+          fill: new ol.style.Fill({ color: "#ffffff" }),
+          stroke: new ol.style.Stroke({ color: "#104a38", width: 3 })
         })
       });
     }
@@ -594,7 +596,7 @@
     const view = new ol.View({ projection, center: ol.extent.getCenter(dataExtent) });
     const map = new ol.Map({
       target: "map",
-      layers: [buildingLayer, roadLayer, optimalTourLayer, nearestTourLayer, twoOptLayer, nodeLayer, routeLayer],
+      layers: [buildingLayer, roadLayer, optimalTourLayer, nearestTourLayer, twoOptLayer, routeLayer, nodeLayer],
       view
     });
     map.updateSize();
@@ -829,9 +831,7 @@
         if (cafeteriaMapMode === "single") {
           color = node.id === cafeteriaBaseNode.id
             ? "#f28c28"
-            : node.id === bestSingleAverageId
-              ? "#15803d"
-              : node.id === bestSingleWorstId
+            : node.id === bestSingleWorstId
                 ? "#7e22ce"
                 : "#176248";
         } else if (cafeteriaMapMode === "second") {
@@ -841,11 +841,14 @@
             ? "#e76f51"
             : selectedCoffeeNodeIds.has(node.id) ? "#e5b93f" : "#176248";
         }
-        feature.setStyle(createNodeStyle(node, color));
+        const isCafeteriaLocation = cafeteriaMapMode === "single"
+          ? node.id === bestSingleAverageId
+          : cafeteriaMapMode === "second" && (node.id === cafeteriaBaseNode.id || node.id === bestSecondCafeId);
+        feature.setStyle(createNodeStyle(node, isCafeteriaLocation ? "#a3e635" : color, isCafeteriaLocation));
       }
 
       if (cafeteriaMapMode === "single") {
-        cafeteriaMapNote.textContent = "Πράσινο: μικρότερος μέσος όρος · μοβ: μικρότερη χειρότερη απόσταση · πορτοκαλί: το σημερινό κυλικείο στο Μ.";
+        cafeteriaMapNote.textContent = "Ανοιχτό πράσινο: καλύτερη θέση για ένα κυλικείο · μοβ: κόμβος με τη μικρότερη χειρότερη απόσταση · πορτοκαλί: το σημερινό κυλικείο στο Μ.";
       } else if (cafeteriaMapMode === "second") {
         const secondCafe = nodes[bestSecondCafeId];
         const lambdaNode = sortedNodes.find((node) => node.letter === "Λ");
@@ -853,8 +856,9 @@
         const lambdaToBase = cafeteriaDistanceMatrix.get(lambdaNode.id).get(cafeteriaBaseNode.id);
         const lambdaToSecond = cafeteriaDistanceMatrix.get(lambdaNode.id).get(secondCafe.id);
         const lambdaCafe = lambdaToBase <= lambdaToSecond ? "Μ" : secondCafe.letter;
-        const lambdaColor = lambdaCafe === "Μ" ? "πορτοκαλί" : "μοβ";
-        cafeteriaMapNote.textContent = `Πορτοκαλί: εξυπηρετείται από το Μ · μοβ: εξυπηρετείται από το δεύτερο κυλικείο στο ${secondCafe.letter}. Το Λ είναι ${lambdaColor} επειδή απέχει ${formatCafeteriaDistance(lambdaToBase)} μ. από το Μ και ${formatCafeteriaDistance(lambdaToSecond)} μ. από το ${secondCafe.letter}, άρα πηγαίνει στο ${lambdaCafe}.`;
+        const lambdaIsCafeLocation = lambdaNode.id === cafeteriaBaseNode.id || lambdaNode.id === secondCafe.id;
+        const lambdaColor = lambdaIsCafeLocation ? "ανοιχτό πράσινο" : lambdaCafe === "Μ" ? "πορτοκαλί" : "μοβ";
+        cafeteriaMapNote.textContent = `Ανοιχτό πράσινο: θέσεις κυλικείων Μ και ${secondCafe.letter} · πορτοκαλί: εξυπηρετείται από το Μ · μοβ: εξυπηρετείται από το δεύτερο κυλικείο. Το Λ είναι ${lambdaColor} επειδή απέχει ${formatCafeteriaDistance(lambdaToBase)} μ. από το Μ και ${formatCafeteriaDistance(lambdaToSecond)} μ. από το ${secondCafe.letter}, άρα πηγαίνει στο ${lambdaCafe}.`;
       } else {
         cafeteriaMapNote.textContent = "";
       }
